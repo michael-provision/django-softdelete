@@ -4,6 +4,7 @@ from django.db.models import QuerySet
 
 from softdelete.models import *
 from softdelete.admin import *
+from softdelete.fields import SoftDeleteOneToOneField
 from softdelete.test_softdelete_app.exceptions import ModelDeletionException
 from django.contrib.contenttypes.models import ContentType
 try:
@@ -153,3 +154,94 @@ admin.site.register(TestModelTwoDoNothing, SoftDeleteObjectAdmin)
 
 admin.site.register(TestModelThree, SoftDeleteObjectAdmin)
 admin.site.register(TestModelThrough, SoftDeleteObjectAdmin)
+
+
+class CustomQuerySet(QuerySet):
+    def shouting(self):
+        return self.filter(name__startswith="LOUD")
+
+
+class Parent(SoftDeleteObject):
+    name = models.CharField(max_length=32, default="")
+    notes = GenericRelation("Note")
+
+
+class Note(SoftDeleteObject):
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.CharField(max_length=64)
+    target = GenericForeignKey("content_type", "object_id")
+
+
+class Child(SoftDeleteObject):
+    name = models.CharField(max_length=32, default="")
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name="children")
+
+    objects = SoftDeleteManager.from_queryset(CustomQuerySet)()
+
+
+class HiddenChild(SoftDeleteObject):
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name="+")
+
+
+class PlainManagerChild(SoftDeleteObject):
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE)
+
+    objects = models.Manager()
+
+
+class LegacyDeleteChild(SoftDeleteObject):
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE)
+
+    def delete(self, using=None, keep_parents=False):
+        return super().delete(using=using, keep_parents=keep_parents)
+
+
+class OnlyChild(SoftDeleteObject):
+    parent = SoftDeleteOneToOneField(Parent, on_delete=models.CASCADE, related_name="only_child")
+
+
+class StandardOnlyChild(SoftDeleteObject):
+    parent = models.OneToOneField(
+        Parent, on_delete=models.CASCADE, related_name="standard_only_child"
+    )
+
+
+class PlainOnlyChild(models.Model):
+    parent = models.OneToOneField(Parent, on_delete=models.CASCADE)
+
+    def delete(self, *args, **kwargs):
+        if getattr(self, "refuse", True):
+            raise ModelDeletionException("Preventing deletion!")
+        return super().delete(*args, **kwargs)
+
+
+def get_fallback_parent():
+    return Parent.objects.get_or_create(name="fallback")[0]
+
+
+class SetValueChild(SoftDeleteObject):
+    parent = models.ForeignKey(Parent, on_delete=models.SET(get_fallback_parent))
+
+
+class SetDefaultChild(SoftDeleteObject):
+    parent = models.ForeignKey(Parent, on_delete=models.SET_DEFAULT, null=True, default=None)
+
+
+class RestrictChild(SoftDeleteObject):
+    parent = models.ForeignKey(Parent, on_delete=models.RESTRICT, related_name="restricting")
+    sibling = models.ForeignKey(Child, on_delete=models.CASCADE, null=True)
+
+
+class SpecialParent(Parent):
+    extra = models.IntegerField(default=0)
+
+
+class SpecialChild(SoftDeleteObject):
+    special = models.ForeignKey(SpecialParent, on_delete=models.CASCADE)
+
+
+class ParentAdmin(SoftDeleteObjectAdmin):
+    pass
+
+
+admin.site.register(Parent, ParentAdmin)

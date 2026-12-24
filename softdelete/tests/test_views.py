@@ -1,5 +1,5 @@
 from django.conf import settings
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.contrib.auth.models import User
 from django.db import models
 from softdelete.test_softdelete_app.models import TestModelOne, TestModelTwoCascade, TestModelThree
@@ -18,7 +18,7 @@ class ViewBase(TestCase):
         u.is_active = True
         u.set_password("undelete_password")
         gr = create_group()
-        if USE_SOFTDELETE_GROUP:
+        if settings.USE_SOFTDELETE_GROUP:
             gr = Group.objects.get(name="Softdelete User")
             u.groups.add(gr)
             u.save()
@@ -36,13 +36,8 @@ class ViewBase(TestCase):
         self.tmo2.delete()
 
 
+@override_settings(USE_SOFTDELETE_GROUP=False)
 class ViewTest(ViewBase):
-    def __init__(self, *args, **kwargs):
-        settings.USE_SOFTDELETE_GROUP = kwargs.get('USE_SOFTDELETE_GROUP', False)
-        if 'USE_SOFTDELETE_GROUP' in kwargs:
-            del kwargs['USE_SOFTDELETE_GROUP']
-        super(ViewTest, self).__init__(*args, **kwargs)
-
     def setUp(self):
         super(ViewTest, self).setUp()
         self.client = Client()
@@ -86,6 +81,6 @@ class ViewTest(ViewBase):
         self.assertEqual(0, self.tmo3.tmos.count())
 
 
+@override_settings(USE_SOFTDELETE_GROUP=True)
 class GroupViewTest(ViewTest):
-    def __init__(self, *args, **kwargs):
-        super(GroupViewTest, self).__init__(USE_SOFTDELETE_GROUP=True, *args, **kwargs)
+    pass

@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
-from django.test import TestCase, Client, override_settings
+from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from django.db import models
 from django.contrib.contenttypes.models import ContentType
@@ -217,7 +217,7 @@ class DeleteTest(BaseTest):
 
     def test_filter_delete(self):
         self._pretest()
-        TestModelOne.objects.filter(pk=1).delete()
+        TestModelOne.objects.filter(pk=self.tmo1.pk).delete()
         self.assertEqual(self.cs_count + 1, ChangeSet.objects.count())
         self.assertEqual(self.rs_count + (TEST_MODEL_THREE_COUNT // 2  # half is assigned by tmo1
                                            + TEST_MODEL_TWO_CASCADE_COUNT // 2  # half assigned to cascade model two
@@ -293,10 +293,10 @@ class AdminTest(BaseTest):
         u.save()
         self.assertFalse(self.tmo1.deleted)
         client.login(username='test-user', password='test')
-        url = '/admin/test_softdelete_app/testmodelone/1/'
+        url = '/admin/test_softdelete_app/testmodelone/%s/' % self.tmo1.pk
         tmo = client.get(url)
         # the admin URLs changed with v1.9 change our expectation if it makes sense version wise.
-        if tmo.status_code == 302 and tmo['Location'].endswith('change/') and (1, 9) <= django.VERSION:
+        if tmo.status_code == 302 and tmo['Location'].endswith('change/'):
             url = tmo['Location']
             tmo = client.get(url)
         self.assertEqual(tmo.status_code, 200)
@@ -460,24 +460,13 @@ class SoftDeleteRelatedFieldLookupsTests(BaseTest):
         self.assertTrue(TestModelO2OFemaleCascadeNoSD.objects.filter(id=jill.id).exists())
         self.assertFalse(TestModelO2OFemaleCascadeNoSD.objects.filter(id=courtney.id).exists())
 
-    @override_settings(SOFTDELETE_CASCADE_ALLOW_DELETE_ALL=True)
-    def test_fallback_delete_all_setting_false(self):
-        bob = TestModelBaseO2OMale.objects.create(name='Bob')
-        TestModelO2OFemaleCascadeErrorOnDelete.objects.create(name='Alice', link=bob)
-
-        romeo = TestModelBaseO2OMale.objects.create(name='Romeo')
-        TestModelO2OFemaleCascadeErrorOnDelete.objects.create(name='Juliet', link=romeo)
-
-        self.assertFalse(TestModelO2OFemaleCascadeErrorOnDelete.objects.all().exists())
-
-    @override_settings(SOFTDELETE_CASCADE_ALLOW_DELETE_ALL=False)
-    def test_fallback_delete_all_setting_false(self):
+    def test_related_delete_error_propagates(self):
         bob = TestModelBaseO2OMale.objects.create(name='Bob')
         alice = TestModelO2OFemaleCascadeErrorOnDelete.objects.create(name='Alice', link=bob)
 
         romeo = TestModelBaseO2OMale.objects.create(name='Romeo')
         TestModelO2OFemaleCascadeErrorOnDelete.objects.create(name='Juliet', link=romeo)
 
-        self.assertRaises(ModelDeletionException, alice.delete)
+        self.assertRaises(ModelDeletionException, bob.delete)
         self.assertTrue(TestModelO2OFemaleCascadeErrorOnDelete.objects.filter(id=alice.id).exists())
         self.assertEqual(TestModelO2OFemaleCascadeErrorOnDelete.objects.count(), 2)

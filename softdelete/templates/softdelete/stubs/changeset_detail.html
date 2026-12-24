@@ -5,16 +5,16 @@
 </h3>
 <div>
   This changeset contains the following modified models:
-  {%for record in changeset.recordsets.all%}
+  {%for record in changeset.soft_delete_records.all%}
     {%if forloop.first%}
       <ul>
     {%endif%}
         <li>
-    {%if record.content.get_absolute_url%}
-          <a href="{{record.content.get_absolute_url}}">
+    {%if record.record.get_absolute_url%}
+          <a href="{{record.record.get_absolute_url}}">
     {%endif%}
-            {{record.content}}
-    {%if record.content.get_absolute_url%}
+            {{record.record}}
+    {%if record.record.get_absolute_url%}
           </a>
     {%endif%}
         </li>
