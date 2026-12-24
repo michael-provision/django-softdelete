@@ -1,6 +1,6 @@
-from django.forms import *
-from softdelete.models import *
-import logging
+from django.forms import ModelForm
+
+from softdelete.models import ChangeSet
 
 
 class ChangeSetForm(ModelForm):

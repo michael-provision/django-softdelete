@@ -1,87 +1,134 @@
-# django-softdelete  [![Build Status](https://travis-ci.com/mark0978/django-softdelete.svg?branch=master)](https://travis-ci.com/mark0978/django-softdelete)
+# django-softdelete
 
-Soft delete for Django ORM, with support for undelete.  Supports Django 2.0+
+Soft delete for the Django ORM, with support for undelete.
 
-This project provides undelete of soft-deleted objects, along with proper undeletion of related objects.
+Deleting an object marks it, and everything its deletion cascades to, as
+deleted. Undeleting the object restores all of it.
 
-Inspired by http://codespatter.com/2009/07/01/django-model-manager-soft-delete-how-to-customize-admin/
+This is a fork of [scoursen/django-softdelete](https://github.com/scoursen/django-softdelete).
+See [CHANGELOG.md](CHANGELOG.md) for what it fixes.
 
 ## Requirements
 
-
-* Django 1.8+
-* django.contrib.contenttypes
+* Python 3.10+
+* Django 4.2+, with `django.contrib.contenttypes` and `django.contrib.auth`
 
 ## Installation
 
-    pip install django-softdelete
+    pip install git+https://github.com/michael-provision/django-softdelete
 
-## Configuration
+Add `softdelete` to `INSTALLED_APPS` and run `python manage.py migrate`:
 
-There are simple templates files in `templates/`.  You will need to add Django's
-egg loader to use the templates as is, that would look something like this:
-
-    TEMPLATES = [
-        {
-            'BACKEND': 'django.template.backends.django.DjangoTemplates',
-            'DIRS': '/path/to/my/templates',
-            'OPTIONS': {
-                 'loaders': (
-                      'django.template.loaders.filesystem.Loader',
-                      'django.template.loaders.app_directories.Loader',
-                  ),
-             }
-        },
+    INSTALLED_APPS = [
+        ...
+        "django.contrib.auth",
+        "django.contrib.contenttypes",
+        "softdelete",
     ]
 
-Add the project `softdelete` to your `INSTALLED_APPS` for
-through-the-web undelete support.
+## Usage
 
-    INSTALLED_APPS = (
-    ...
-        'django.contrib.contenttypes',
-        'softdelete',
-    )
+```python
+from django.db import models
+from softdelete.models import SoftDeleteObject
 
-Usage
-=====
-- Run `django-admin migrate`
-- For the models that you want __soft delete__ to be implemented in, inherit from the `SoftDeleteObject` with `from softdelete.models import SoftDeleteObject`. Something like `MyCustomModel(SoftDeleteObject, models.Model)`. This will add an extra `deleted_at` field which will appear in the admin form after deleting/undeleting the object
-- If you have a custom manager also make sure to inherit from the `SoftDeleteManager`.
-- After that you can test it by __deleting__ and __undeleting__ objects from your models. Have fun undeleting :)
 
-Settings
-========
+class Article(SoftDeleteObject):
+    title = models.CharField(max_length=100)
 
-|Name|Default| Description                                                                                                                                                                 |
-|---|---|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-|`SOFTDELETE_CASCADE_ALLOW_DELETE_ALL`|True| Setting to confirm if the logic for deleting related entities should fall back to deleting all model entities in the event of an exception being raised when calling delete |
 
-How It Works
-============
+class Comment(SoftDeleteObject):
+    article = models.ForeignKey(Article, on_delete=models.CASCADE)
+```
 
-Central to the ability to undelete a soft-deleted model is the concept of changesets.  When you
-soft-delete an object, any objects referencing it via a ForeignKey, ManyToManyField, or OneToOneField will
-also be soft-deleted.  This mimics the traditional CASCADE behavior of a SQL DELETE.
+| Call | Effect |
+|---|---|
+| `article.delete()` | Soft-deletes a live article and its comments |
+| `article.delete()` again | Permanently deletes it |
+| `article.hard_delete()` | Permanently deletes it, whether or not it is live |
+| `article.undelete()` | Restores the article and everything deleted with it |
+| `article.deleted = True`, then `save()` | The same as `delete()` |
+| `Article.objects.all()` | Live rows |
+| `Article.objects.all_with_deleted()` | Live and deleted rows |
+| `Article.objects.deleted_set()` | Deleted rows |
+| `Article.objects.filter(...).delete()` | Calls `delete()` on each row |
+| `Article.objects.deleted_set().undelete()` | Restores each row |
 
-When the soft-delete is performed, the system makes a ChangeSet object which tracks all affected objects of
-this delete request.  Later, when an undelete is requested, this ChangeSet is referenced to do a cascading
-undelete.
+To filter on deletion, use the `deleted_at` field, as in
+`deleted_at__isnull=True`. `deleted` is a Python property and cannot be used in
+a query.
 
-If you are undeleting an object that was part of a ChangeSet, that entire ChangeSet is undeleted.
+### Custom managers
 
-Once undeleted, the ChangeSet object is removed from the underlying database with a regular ("hard") delete.
+Inherit from `SoftDeleteManager`. Custom queryset methods are kept:
 
-Warnings
-=====
+```python
+class Article(SoftDeleteObject):
+    objects = SoftDeleteManager.from_queryset(ArticleQuerySet)()
+```
 
-When using cascade delete, the default behaviour when the call to delete a related object raises an exception is 
-to fallback to deleting all the entities for that model class from the database. You can prevent this behaviour
-by using the `SOFTDELETE_CASCADE_ALLOW_DELETE_ALL` setting. Set this to `False` to prevent the behaviour.
+### Lookups by `pk`
+
+`Model.objects.get(pk=...)` and `Model.objects.filter(pk=...)` include deleted
+rows. Every other lookup, including `id=...`, excludes them. Set
+`SOFTDELETE_PK_LOOKUP_INCLUDES_DELETED = False` to exclude them everywhere.
+
+### One-to-one relations
+
+With Django's `OneToOneField`, the reverse accessor returns a soft-deleted row.
+Use `softdelete.fields.SoftDeleteOneToOneField` to raise `DoesNotExist`
+instead. Switching an existing field needs no migration.
+
+### Unique constraints
+
+A deleted row still occupies its unique values. To let a live row reuse them:
+
+```python
+models.UniqueConstraint(
+    fields=["slug"], condition=models.Q(deleted_at__isnull=True), name="unique_live_slug"
+)
+```
+
+## How it works
+
+Each delete creates a `ChangeSet` with one `SoftDeleteRecord` per affected
+object. Undeleting any object in a changeset restores the whole changeset, then
+removes it.
+
+Relations follow their `on_delete` rule:
+
+| Rule | On soft delete |
+|---|---|
+| `CASCADE` | Related `SoftDeleteObject` rows are soft-deleted. Rows of any other model are **permanently** deleted. |
+| `SET_NULL`, `SET_DEFAULT`, `SET()` | The reference is changed. Undelete does not change it back. |
+| `PROTECT`, `RESTRICT` | Raises if a live row holds the reference |
+| `DO_NOTHING` | Nothing |
+
+Rows reached through a `GenericRelation` are treated as `CASCADE`.
+Many-to-many links are kept, so undelete brings the association back.
+
+A single object's delete or undelete is atomic. A queryset's `delete()` commits
+row by row; wrap it in `transaction.atomic()` for all or nothing.
+
+`softdelete.signals` provides `pre_soft_delete`, `post_soft_delete`,
+`pre_undelete` and `post_undelete`. Django's `pre_delete` and `post_delete` are
+also sent on a soft delete.
+
+## Admin and views
+
+Use `SoftDeleteObjectAdmin` and `SoftDeleteObjectInline` from
+`softdelete.admin`. Restoring needs one of: the `softdelete.can_undelete`
+permission, the model's change permission, or the model's own `can_undelete`
+permission, which exists when its `Meta` inherits `SoftDeleteObject.Meta`.
+
+Include `softdelete.urls` for pages that list and restore changesets. They
+require `softdelete.can_undelete`. `softdelete.models.assign_permissions(user)`
+grants it. With `USE_SOFTDELETE_GROUP = True`, `create_group()` creates a
+"Softdelete User" group that has it.
 
 ## Testing
 
+    django-admin test softdelete --settings=softdelete.settings
 
-Can be tested directly with the following command:
-
-    django-admin.py test softdelete --settings="softdelete.settings"
+Set `SOFTDELETE_TEST_POSTGRES=1` to run on PostgreSQL, using the standard `PG*`
+variables. `tox` runs every supported version.

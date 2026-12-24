@@ -1,2 +1,2 @@
-include *.md
+include *.md LICENSE
 recursive-include softdelete *.html *.py

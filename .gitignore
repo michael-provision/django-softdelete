@@ -23,3 +23,8 @@ manage.py
 .tox
 .eggs
 
+
+.venv
+*.egg-info
+build
+my_other_db

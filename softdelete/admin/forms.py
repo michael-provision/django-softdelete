@@ -1,42 +1,43 @@
-from django.forms import *
-from softdelete.models import *
-from softdelete.forms import *
-import logging
+from django.forms import BooleanField, ModelForm
+
+from softdelete.forms import ChangeSetForm
+from softdelete.models import SoftDeleteObject, SoftDeleteRecord
+
 
 class SoftDeleteObjectAdminForm(ModelForm):
     deleted = BooleanField(required=False)
-    
+
     class Meta:
         model = SoftDeleteObject
         exclude = ('deleted_at',)
 
     def __init__(self, *args, **kwargs):
-        super(SoftDeleteObjectAdminForm, self).__init__(*args, **kwargs)
-        instance = kwargs.get('instance')
-        if instance:
-            self.initial['deleted'] = instance.deleted
+        super().__init__(*args, **kwargs)
+        self.initial.setdefault('deleted', self.instance.deleted)
 
-    def clean(self, *args, **kwargs):
-        cleaned_data = super(SoftDeleteObjectAdminForm, self).clean(*args, **kwargs)
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data is None:
+            cleaned_data = self.cleaned_data
         if 'undelete' in self.data:
-            self.instance.deleted = False
             cleaned_data['deleted'] = False
         return cleaned_data
 
-    def save(self, commit=True, *args, **kwargs):
-        model = super(SoftDeleteObjectAdminForm, self).save(commit=False, 
-                                                            *args, **kwargs)
-        model.deleted = self.cleaned_data['deleted']
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        if 'deleted' in self.cleaned_data:
+            instance.deleted = self.cleaned_data['deleted']
         if commit:
-            model.save()
-        return model
+            instance.save()
+            self.save_m2m()
+        return instance
+
 
 class ChangeSetAdminForm(ChangeSetForm):
     pass
 
+
 class SoftDeleteRecordAdminForm(ModelForm):
     class Meta:
         model = SoftDeleteRecord
-        readonly_fields = ('created', )
         exclude = ('content_type', 'object_id', 'changeset')
-
